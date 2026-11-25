@@ -17,6 +17,26 @@ This matrix separates the configurations represented by the current saved handof
 | Dirichlet α = 0.5 | Yes | 0.10 | 10 | Moderate heterogeneity + main attack |
 | Dirichlet α = 0.5 | Yes | 0.45 | 10 | Moderate heterogeneity + stress condition |
 
+## Warm-start and hybrid runs (IID only)
+
+These use `--init_checkpoint` (clean central warm start, seed-specific) and, for the hybrid rows, `--aggregation_mode hybrid_filter`. Status follows the results in the stage-evolution deck; confirm each row against its saved handoff before reporting it.
+
+| Init | Aggregation | PMR | Seed | Status / purpose |
+|---|---|---:|---:|---|
+| Warm | `detection_only` | 0.00 | 10 | Clean warm baseline (completed) |
+| Warm | `detection_only` | 0.05 | 10 | Low-PMR attack (completed) |
+| Warm | `detection_only` | 0.10 | 10 | Main attack condition (completed) |
+| Warm | `detection_only` | 0.45 | 10 | High-PMR stress; recall 0.56, 4 attackers escape (completed) |
+| Warm | `hybrid_filter` (from round 0) | 0.05 | 10 | Prevention test, negative control for verification (completed) |
+| Warm | `hybrid_filter` (from round 0) | 0.45 | 10 | Prevention test at high PMR (completed) |
+| Warm | `detection_only` | 0.00 / 0.05 / 0.10 | 42 | Seed robustness (planned) |
+| Warm | `hybrid_filter` (from round 0) | 0.00 / 0.10 | 10 | Completes the full IID PMR sweep (0, 0.05, 0.10, 0.45) under hybrid filtering, the aggregation mode of the final architecture; PMR 0 measures the cost of filtering benign false positives (planned; notebook rows 12 and 13) |
+| Warm | `hybrid_filter` (from round 0) | 0.00 / 0.05 / 0.10 / 0.45 | 42 | Second seed for the full hybrid sweep (planned; notebook rows 14-17). Needs its own warm checkpoint; there is no seed-42 detection-only twin at PMR 0.45 |
+| Warm | `hybrid_filter`, `--filter_start_round 3` | 0.05 | 10 | Test set B: delayed enforcement, backdoor enters; input to Wu unlearning and verification (planned) |
+| Warm | `hybrid_filter`, `--filter_start_round 3` | 0.45 | 10 | Test set B at high PMR (planned) |
+
+Dirichlet runs are not combined with the warm start: a central pre-training is only a fair stand-in for long clean FedAvg on IID data.
+
 ## Planned but not completed
 
 | Data partition | Attacker | PMR | Seed | Status / note |
@@ -61,6 +81,8 @@ For IID runs, 20 clients receive 2,500 training samples each. Dirichlet partitio
 - `M_t` denotes the set detected in round `t`; `M` denotes the final malicious-client set selected from the recorded detection history.
 - The default final-set rule is frequency-based with `tau = 0.5`. A threshold sweep is a sensitivity analysis; selecting a threshold after inspecting the same experiments is not independent validation.
 - Round-level false-positive events and false-positive clients in the final set `M` are different metrics and must be reported separately.
+- In `hybrid_filter` rounds, flagged clients' updates are stored in the handoff but are not in the global model: each round record lists `aggregated_clients`, and the validator's weight identity uses that set.
+- `--filter_start_round` is 0-indexed. Rounds before it aggregate everyone while detection still runs and is recorded.
 - The attack starts at round 1 in the saved configurations. Round 0 is pre-attack; a malicious ground-truth client flagged in round 0 is not a round-0 attack detection, and a failure to flag it in round 0 should not be counted as an attack-active false negative.
 - The test set is split into a KD-reference subset and a separate held-out evaluation subset. ASR excludes examples whose true class is already the target class.
 - The current experiments evaluate a 10-round detection-only protocol. Periodic detection in a longer FL run and automatic unlearning/remediation are future-work directions, not results established by this matrix.
