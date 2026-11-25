@@ -125,8 +125,8 @@ def main():
     args = parser.parse_args()
 
     handoff = torch.load(args.handoff, map_location="cpu", weights_only=True)
-    if handoff.get("schema_version") != 2:
-        raise SystemExit("this script expects a schema_version 2 handoff")
+    if handoff.get("schema_version") not in (2, 3):
+        raise SystemExit("this script expects a schema_version 2 or 3 handoff")
     if handoff["config"].get("tamper_test"):
         print("WARNING: tamper_test run, results must not be used")
 

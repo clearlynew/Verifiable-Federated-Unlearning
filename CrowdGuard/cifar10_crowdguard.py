@@ -4,13 +4,25 @@
 """CrowdGuard experiment runner for the verifiable federated-unlearning project.
 
 The repository's original CrowdGuard HLBIM + stacked-clustering detector is
-retained.  The project modification is detection-only operation: detected
-clients are recorded but are NOT filtered from equal-weight FedAvg, because the
-next Wu stage requires their historical submitted updates.
+retained.  Two aggregation modes are supported (--aggregation_mode):
+
+  detection_only (default)  detected clients are recorded but are NOT filtered
+                            from equal-weight FedAvg, because the next Wu stage
+                            requires a global model that contains their updates.
+  hybrid_filter             clients flagged in a round are left out of that
+                            round's FedAvg, from --filter_start_round on (0-indexed;
+                            earlier rounds aggregate everyone).  Detection runs and
+                            is recorded in every round either way.
+
+The global model can start from a clean central warm-start checkpoint
+(--init_checkpoint, produced by pretrain_central.py; IID only) instead of a
+random initialisation.  Every submitted update is stored in the handoff in both
+modes, and each round records which clients were actually aggregated.
 """
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import random
@@ -26,7 +38,9 @@ from torchvision import datasets, transforms
 
 from CrowdGuardClientValidation import CrowdGuardClientValidation
 from adaptive_backdoor import adaptive_train_and_scale, sample_trigger, apply_trigger
-from experiment_config import ExperimentConfig
+from experiment_config import (
+    AGG_DETECTION_ONLY, AGG_HYBRID_FILTER, AGGREGATION_MODES, ExperimentConfig,
+)
 from lightweight_resnet18 import LightweightResNet18, count_parameters
 from commit_reveal import (
     commitment_digest, make_commitment, make_context, new_nonce, tamper_reveal,
@@ -144,6 +158,19 @@ def fed_avg(models):
     return result
 
 
+def load_init_checkpoint(path):
+    """Load a warm-start checkpoint written by pretrain_central.py.
+
+    Returns (state_dict, meta, sha256).  Accepts a bare state_dict as well.
+    """
+    with open(path, "rb") as handle:
+        sha256 = hashlib.sha256(handle.read()).hexdigest()
+    obj = torch.load(path, map_location="cpu", weights_only=True)
+    if isinstance(obj, dict) and "state_dict" in obj:
+        return obj["state_dict"], dict(obj.get("meta", {})), sha256
+    return obj, {}, sha256
+
+
 def evaluate(model, loader, device):
     model.eval()
     model.to(device)
@@ -227,7 +254,14 @@ class FederatedFlow(FLSpec):
         print(f"Trigger: {self.trigger.size}x{self.trigger.size}, "
               f"position=({self.trigger.top},{self.trigger.left}), "
               f"target={self.trigger.target_label}")
-        print("CrowdGuard mode: DETECTION ONLY (all models aggregated)")
+        if self.config.aggregation_mode == AGG_HYBRID_FILTER:
+            print(f"CrowdGuard mode: HYBRID (flagged models are filtered from FedAvg "
+                  f"from round {self.config.filter_start_round} on)")
+        else:
+            print("CrowdGuard mode: DETECTION ONLY (all models aggregated)")
+        print("Initialisation: "
+              + (f"warm start from {self.config.init_checkpoint}"
+                 if self.config.init_checkpoint else "random init (cold start)"))
         print("#" * 60)
         self.next(self.train, foreach="collaborators", exclude=["private"])
 
@@ -429,9 +463,28 @@ class FederatedFlow(FLSpec):
         ]
         detected_names = sorted(set(detected_names))
 
-        # Project modification: DO NOT filter detected models.  Equal-weight
-        # FedAvg receives every participating client update.
-        aggregated_model = fed_avg([self.all_models[name] for name in all_names])
+        # Aggregation.  detection_only (and hybrid_filter before filter_start_round):
+        # equal-weight FedAvg receives every participating client update.
+        # hybrid_filter from filter_start_round on: the clients flagged this round
+        # are left out; if every client is flagged we fall back to aggregating all
+        # (and record that), so the global model is never undefined.
+        filter_active = (self.config.aggregation_mode == AGG_HYBRID_FILTER
+                         and self.round_num >= self.config.filter_start_round)
+        fallback_all = False
+        if filter_active:
+            flagged = set(detected_names)
+            aggregated_names = [n for n in all_names if n not in flagged]
+            if not aggregated_names:
+                fallback_all = True
+                aggregated_names = list(all_names)
+                print(f"Round {self.round_num}: every model flagged -> aggregating all (fallback)")
+            else:
+                print(f"Round {self.round_num}: aggregating "
+                      f"{len(aggregated_names)}/{len(all_names)} models "
+                      f"(filtered {sorted(flagged)})")
+        else:
+            aggregated_names = list(all_names)
+        aggregated_model = fed_avg([self.all_models[name] for name in aggregated_names])
         self.model = aggregated_model
         self.global_model = copy.deepcopy(aggregated_model)
 
@@ -446,6 +499,13 @@ class FederatedFlow(FLSpec):
             "valid_validators": valid_validators,
         }
         self.current_round_record["detected_clients"] = detected_names
+        # Which submitted updates are inside global_model_after.  The Wu stage
+        # needs this: it may only subtract a client's update from the rounds in
+        # which that update was actually aggregated.
+        self.current_round_record["aggregation"] = (
+            AGG_HYBRID_FILTER if filter_active else AGG_DETECTION_ONLY)
+        self.current_round_record["aggregated_clients"] = list(aggregated_names)
+        self.current_round_record["aggregation_fallback_all"] = fallback_all
         self.current_round_record["global_model_after"] = model_state_cpu(aggregated_model)
         self.round_history.append(self.current_round_record)
 
@@ -469,7 +529,10 @@ class FederatedFlow(FLSpec):
             self.round_history, rule=self.config.final_m_rule, tau=self.config.final_m_tau)
         elapsed = time.time() - self.start_time
         handoff = {
-            "schema_version": 2,
+            "schema_version": 3,
+            "aggregation": {"mode": self.config.aggregation_mode,
+                            "filter_start_round": self.config.filter_start_round},
+            "init": self.run_info.get("init", {"mode": "cold_random_init"}),
             "final_M_rule": {"rule": self.config.final_m_rule, "tau": self.config.final_m_tau,
                              "rounds": len(self.round_history)},
             "detection_counts": detection_counts(self.round_history),
@@ -494,6 +557,8 @@ class FederatedFlow(FLSpec):
         metadata = {
             "final_M": final_m,
             "final_M_rule": handoff["final_M_rule"],
+            "aggregation": handoff["aggregation"],
+            "init": handoff["init"],
             "detection_counts": handoff["detection_counts"],
             "environment": handoff["environment"],
             "ground_truth_malicious_clients": sorted(self.malicious_client_names),
@@ -679,6 +744,16 @@ def parse_args():
     parser.add_argument("--final_m_tau", type=float, default=0.5)
     parser.add_argument("--kd_reference_size", type=int, default=2500)
     parser.add_argument("--test_split_seed", type=int, default=0)
+    parser.add_argument("--init_checkpoint", type=str, default=None,
+                        help="clean central warm-start checkpoint from pretrain_central.py "
+                             "(IID only); default: random initialisation")
+    parser.add_argument("--aggregation_mode", type=str, default=AGG_DETECTION_ONLY,
+                        choices=list(AGGREGATION_MODES),
+                        help="detection_only: aggregate every model; hybrid_filter: drop "
+                             "the clients flagged in a round from that round's FedAvg")
+    parser.add_argument("--filter_start_round", type=int, default=0,
+                        help="hybrid_filter only: first 0-indexed round whose FedAvg drops "
+                             "flagged clients (earlier rounds aggregate everyone)")
     parser.add_argument("--tamper_test", action="store_true",
                         help="commit-reveal self-test; do NOT use for real results")
     return parser.parse_args()
@@ -706,6 +781,9 @@ def main():
         kd_reference_size=args.kd_reference_size,
         test_split_seed=args.test_split_seed,
         tamper_test=args.tamper_test,
+        init_checkpoint=args.init_checkpoint,
+        aggregation_mode=args.aggregation_mode,
+        filter_start_round=args.filter_start_round,
     )
     config.validate()
     if config.tamper_test:
@@ -751,6 +829,15 @@ def main():
     )
 
     model = LightweightResNet18()
+    init_info = {"mode": "cold_random_init"}
+    if config.init_checkpoint:
+        warm_state, warm_meta, warm_sha = load_init_checkpoint(config.init_checkpoint)
+        model.load_state_dict(warm_state, strict=True)
+        init_info = {"mode": "warm_central_pretrain",
+                     "checkpoint_name": os.path.basename(config.init_checkpoint),
+                     "checkpoint_sha256": warm_sha,
+                     "checkpoint_meta": warm_meta}
+        print(f"[warm start] loaded {config.init_checkpoint} (sha256 {warm_sha[:12]})")
     optimizer_templates = {
         collaborator.name: args.optimizer_type.upper()
         for collaborator in collaborators
@@ -762,6 +849,7 @@ def main():
             for i in range(config.num_clients)
         },
         "test_split": data_info["test_split"],
+        "init": init_info,
     }
     flflow = FederatedFlow(
         model=model,

@@ -1,13 +1,19 @@
-"""Audit a CrowdGuard handoff file (schema version 2).
+="""Audit a CrowdGuard handoff file (schema version 2 or 3).
 
-    python validate_handoff.py outputs/crowdguard_handoff.pt
+    python validate_handoff.py outputs/crowdguard_handoff.pt [--init-checkpoint warm.pt]
 
 Checks (exit code 1 if any ERROR):
   * required fields, round count, all clients present in every round
   * weight bookkeeping: theta_0 / theta_k / round chain, and
-        G_after = G_before + mean_i(delta_i)   for every round
-        theta_k = theta_0 + (1/N) * sum_t sum_i delta_i^t
-    (the identity the Wu historical-update subtraction relies on)
+        G_after = G_before + mean_{i in A_t}(delta_i)   for every round
+        theta_k = theta_0 + sum_t (1/|A_t|) * sum_{i in A_t} delta_i^t
+    where A_t is the set of clients aggregated in round t: every client in
+    detection-only rounds, and every client that was not flagged in hybrid-filter
+    rounds (the identity the Wu historical-update subtraction relies on)
+  * aggregation record: `aggregated_clients` is consistent with the round's mode,
+    the recorded detections and the run configuration (schema 3; schema-2 handoffs
+    without the field are read as "everyone aggregated")
+  * optionally (--init-checkpoint): theta_0 is exactly the warm-start checkpoint
   * commit-reveal: the commitment digest matches the commitment list, every
     commitment is recomputed from its reveal, recorded statuses must match,
     and only valid reveals appear in `votes`
@@ -25,6 +31,10 @@ import numpy as np
 
 import commit_reveal as cr
 from handoff_utils import detection_counts, select_final_m, stacked_clustering_vote
+
+SUPPORTED_SCHEMAS = (2, 3)
+AGG_DETECTION_ONLY = "detection_only"
+AGG_HYBRID_FILTER = "hybrid_filter"
 
 REQUIRED_KEYS = (
     "schema_version", "theta_0", "theta_k", "round_history", "final_M",
@@ -56,8 +66,16 @@ def _state_gap(a, b, keys):
     return max((_max_rel_err(a[k], b[k]) for k in keys), default=0.0)
 
 
-def validate(handoff, rtol=1e-5):
-    """Return dict(errors=[...], warnings=[...], notes=[...])."""
+def _mean_update(rec, agg, key):
+    return sum(_np(rec["updates"][n][key]).astype(np.float64) for n in agg) / len(agg)
+
+
+def validate(handoff, rtol=1e-5, init_checkpoint=None):
+    """Return dict(errors=[...], warnings=[...], notes=[...]).
+
+    init_checkpoint: optional warm-start checkpoint (a loaded state_dict, or a
+    dict with a "state_dict" entry); theta_0 must equal it exactly.
+    """
     errors, warnings, notes = [], [], []
 
     def err(msg):
@@ -67,8 +85,9 @@ def validate(handoff, rtol=1e-5):
     if missing:
         err(f"missing required fields: {missing}")
         return {"errors": errors, "warnings": warnings, "notes": notes}
-    if handoff["schema_version"] != 2:
-        err(f"unsupported schema_version {handoff['schema_version']!r} (expected 2)")
+    if handoff["schema_version"] not in SUPPORTED_SCHEMAS:
+        err(f"unsupported schema_version {handoff['schema_version']!r} "
+            f"(expected one of {SUPPORTED_SCHEMAS})")
         return {"errors": errors, "warnings": warnings, "notes": notes}
 
     config = handoff["config"]
@@ -95,6 +114,13 @@ def validate(handoff, rtol=1e-5):
     # ---- per-round checks ---------------------------------------------------
     float_keys = _float_keys(handoff["theta_0"])
     structure_ok = True
+    schema = handoff["schema_version"]
+    agg_cfg = handoff.get("aggregation") or {}
+    cfg_mode = config.get("aggregation_mode", agg_cfg.get("mode"))
+    cfg_start = config.get("filter_start_round", agg_cfg.get("filter_start_round", 0))
+    if schema >= 3 and cfg_mode not in (AGG_DETECTION_ONLY, AGG_HYBRID_FILTER):
+        err(f"config.aggregation_mode {cfg_mode!r} is not a known mode")
+    aggregated_by_round = {}
     for i, rec in enumerate(history):
         tag = f"round {i}"
         if rec.get("round") != i:
@@ -105,6 +131,45 @@ def validate(handoff, rtol=1e-5):
             continue
         if sorted(rec["attack_active"].keys()) != names:
             err(f"{tag}: attack_active does not cover every client")
+
+        # which updates are inside this round's global model
+        agg = rec.get("aggregated_clients")
+        if agg is None:
+            if schema >= 3:
+                err(f"{tag}: schema 3 requires `aggregated_clients`")
+            agg = names                      # schema 2: detection-only, everyone aggregated
+        else:
+            agg = sorted(agg)
+            mode = rec.get("aggregation")
+            fallback = bool(rec.get("aggregation_fallback_all", False))
+            detected = set(rec.get("detected_clients", []))
+            if not agg or not set(agg) <= set(names) or len(set(agg)) != len(agg):
+                err(f"{tag}: aggregated_clients {agg} is empty, has duplicates or "
+                    f"contains unknown clients")
+                agg = names
+            elif mode == AGG_DETECTION_ONLY:
+                if agg != names:
+                    err(f"{tag}: detection_only round must aggregate every client")
+            elif mode == AGG_HYBRID_FILTER:
+                expected_agg = names if fallback else sorted(set(names) - detected)
+                if agg != expected_agg:
+                    err(f"{tag}: hybrid_filter round aggregated {agg}, expected "
+                        f"{expected_agg} (detected {sorted(detected)}, "
+                        f"fallback_all={fallback})")
+                if fallback and detected != set(names):
+                    err(f"{tag}: aggregation_fallback_all set but not every client "
+                        f"was flagged")
+            else:
+                err(f"{tag}: unknown aggregation mode {mode!r}")
+            if schema >= 3 and cfg_mode in (AGG_DETECTION_ONLY, AGG_HYBRID_FILTER):
+                expect_mode = (AGG_HYBRID_FILTER
+                               if cfg_mode == AGG_HYBRID_FILTER and i >= cfg_start
+                               else AGG_DETECTION_ONLY)
+                if mode != expect_mode:
+                    err(f"{tag}: round aggregation is {mode!r} but the configuration "
+                        f"(mode {cfg_mode!r}, filter_start_round {cfg_start}) implies "
+                        f"{expect_mode!r}")
+        aggregated_by_round[i] = agg
 
         cr_rec = rec.get("commit_reveal")
         if cr_rec is None:
@@ -153,16 +218,15 @@ def validate(handoff, rtol=1e-5):
             err(f"{tag}: recorded detections {sorted(rec['detected_clients'])} != "
                 f"recomputed from revealed votes {recomputed}")
 
-        # weight bookkeeping: after = before + mean(updates)
+        # weight bookkeeping: after = before + mean(updates of the aggregated clients)
         gap = 0.0
         for k in float_keys:
-            mean_update = sum(_np(rec["updates"][n][k]).astype(np.float64)
-                              for n in names) / len(names)
-            expect = _np(rec["global_model_before"][k]).astype(np.float64) + mean_update
+            expect = (_np(rec["global_model_before"][k]).astype(np.float64)
+                      + _mean_update(rec, aggregated_by_round[i], k))
             gap = max(gap, _max_rel_err(expect, rec["global_model_after"][k]))
         if gap > rtol:
-            err(f"{tag}: global_after != global_before + mean(updates) "
-                f"(max rel err {gap:.2e} > {rtol:.0e})")
+            err(f"{tag}: global_after != global_before + mean(updates) over the "
+                f"aggregated clients (max rel err {gap:.2e} > {rtol:.0e})")
 
     # ---- model chain ----------------------------------------------------------
     if history:
@@ -178,20 +242,48 @@ def validate(handoff, rtol=1e-5):
             if g > rtol:
                 err(f"round {i} after != round {i + 1} before (rel err {g:.2e})")
 
-        # theta_k = theta_0 + (1/N) * sum of all deltas
-        if structure_ok:
+        # theta_k = theta_0 + sum_t mean_{i in A_t} delta_i^t
+        if structure_ok and len(aggregated_by_round) == len(history):
             worst = 0.0
             for k in float_keys:
-                total = sum(_np(r["updates"][n][k]).astype(np.float64)
-                            for r in history for n in names) / len(names)
+                total = sum(_mean_update(r, aggregated_by_round[t], k)
+                            for t, r in enumerate(history))
                 expect = _np(handoff["theta_0"][k]).astype(np.float64) + total
                 worst = max(worst, _max_rel_err(expect, handoff["theta_k"][k]))
-            notes.append(f"theta_k vs theta_0 + (1/N)*sum(deltas): rel err {worst:.2e}")
+            notes.append(f"theta_k vs theta_0 + sum_t mean(aggregated deltas): "
+                         f"rel err {worst:.2e}")
             # float32 rounding accumulates over rounds, so allow a little slack
             if worst > rtol * max(1, len(history)):
-                err(f"theta_k != theta_0 + (1/N)*sum(deltas) (rel err {worst:.2e})")
+                err(f"theta_k != theta_0 + sum_t mean(aggregated deltas) "
+                    f"(rel err {worst:.2e})")
         else:
             notes.append("skipped the theta_k identity check: a round has a broken client set")
+
+    # ---- aggregation / initialisation summary -----------------------------------
+    n_filtered = sum(1 for t in aggregated_by_round
+                     if len(aggregated_by_round[t]) < len(names))
+    if cfg_mode:
+        notes.append(f"aggregation mode {cfg_mode!r}: {n_filtered} of {len(history)} rounds "
+                     f"left at least one client out of FedAvg")
+    elif n_filtered:
+        notes.append(f"{n_filtered} of {len(history)} rounds left at least one client out of FedAvg")
+    init = handoff.get("init") or {}
+    if init:
+        notes.append(f"initialisation: {init.get('mode')}")
+        if init.get("mode") == "warm_central_pretrain" and not init.get("checkpoint_sha256"):
+            warnings.append("warm-start run without a recorded checkpoint hash")
+    if init_checkpoint is not None:
+        ref = init_checkpoint["state_dict"] if "state_dict" in init_checkpoint else init_checkpoint
+        t0 = handoff["theta_0"]
+        if set(t0) != set(ref):
+            err("theta_0 and the init checkpoint have different keys")
+        else:
+            bad = [k for k in ref if not np.array_equal(_np(t0[k]), _np(ref[k]))]
+            if bad:
+                err(f"theta_0 differs from the init checkpoint in {len(bad)} tensors, "
+                    f"e.g. {bad[:3]}")
+            else:
+                notes.append("theta_0 is exactly the init checkpoint")
 
     # ---- final M and counts -----------------------------------------------------
     rule = handoff["final_M_rule"]
@@ -258,9 +350,15 @@ def main():
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("handoff")
     parser.add_argument("--rtol", type=float, default=1e-5)
+    parser.add_argument("--init-checkpoint", default=None,
+                        help="warm-start checkpoint that theta_0 must equal exactly")
     args = parser.parse_args()
 
-    result = validate(load_handoff(args.handoff), rtol=args.rtol)
+    ckpt = None
+    if args.init_checkpoint:
+        import torch
+        ckpt = torch.load(args.init_checkpoint, map_location="cpu", weights_only=True)
+    result = validate(load_handoff(args.handoff), rtol=args.rtol, init_checkpoint=ckpt)
     for level in ("notes", "warnings", "errors"):
         for message in result[level]:
             print(f"{level[:-1].upper():8s} {message}")

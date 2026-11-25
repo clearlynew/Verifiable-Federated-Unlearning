@@ -1,4 +1,4 @@
-"""Configuration for the project CrowdGuard experiment.
+="""Configuration for the project CrowdGuard experiment.
 
 The defaults in this file correspond to the project architecture.  The smoke
 configuration is intentionally small so the same model/attack/detection code
@@ -6,7 +6,14 @@ can be exercised on a CPU before the full 20-client run.
 """
 
 from dataclasses import dataclass, asdict
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+
+# Aggregation modes.  The value "hybrid_filter" is also what is recorded in the
+# per-round records, and it is the name already used by the earlier hybrid runs,
+# so those handoffs stay valid.
+AGG_DETECTION_ONLY = "detection_only"   # every submitted model is aggregated
+AGG_HYBRID_FILTER = "hybrid_filter"     # models flagged in a round are left out of that round's FedAvg
+AGGREGATION_MODES = (AGG_DETECTION_ONLY, AGG_HYBRID_FILTER)
 
 
 @dataclass
@@ -37,6 +44,19 @@ class ExperimentConfig:
     final_m_rule: str = "frequency"
     final_m_tau: float = 0.5
     output_dir: str = "outputs"
+
+    # Initialisation and aggregation (defaults reproduce the original v2 behaviour).
+    # init_checkpoint: path to a clean central warm-start checkpoint
+    #   ({"state_dict": ..., "meta": ...} from pretrain_central.py).  None = random init.
+    #   IID only: a central pretrain is a fair stand-in for a long clean FedAvg phase
+    #   only when the clients' data is IID.
+    # aggregation_mode: detection_only keeps every model in FedAvg; hybrid_filter
+    #   drops the clients flagged in a round from that round's FedAvg, from round
+    #   filter_start_round on (0-indexed; rounds before it aggregate everyone while
+    #   detection still runs and is recorded).
+    init_checkpoint: Optional[str] = None
+    aggregation_mode: str = AGG_DETECTION_ONLY
+    filter_start_round: int = 0
 
     # Test-set split: kd_reference_size images (stratified) are kept aside as
     # unlabeled KD reference data for the later Wu stage; the rest is held out
@@ -79,6 +99,18 @@ class ExperimentConfig:
             raise ValueError("partition must be 'iid' or 'dirichlet'")
         if self.partition == "dirichlet" and self.dirichlet_alpha <= 0:
             raise ValueError("dirichlet_alpha must be > 0")
+        if self.aggregation_mode not in AGGREGATION_MODES:
+            raise ValueError(f"aggregation_mode must be one of {AGGREGATION_MODES}")
+        if self.filter_start_round < 0:
+            raise ValueError("filter_start_round must be >= 0")
+        if (self.aggregation_mode == AGG_HYBRID_FILTER
+                and self.filter_start_round >= self.rounds):
+            raise ValueError("filter_start_round must be < rounds, otherwise "
+                             "hybrid_filter never filters anything")
+        if self.init_checkpoint and self.partition != "iid":
+            raise ValueError(
+                "init_checkpoint (central warm start) is only supported with "
+                "partition='iid'; a non-IID run needs its own federated warm-up")
 
     @property
     def num_malicious_clients(self) -> int:
