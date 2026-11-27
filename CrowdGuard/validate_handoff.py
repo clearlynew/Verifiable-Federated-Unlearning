@@ -1,4 +1,4 @@
-="""Audit a CrowdGuard handoff file (schema version 2 or 3).
+"""Audit a CrowdGuard handoff file (schema version 2 or 3).
 
     python validate_handoff.py outputs/crowdguard_handoff.pt [--init-checkpoint warm.pt]
 

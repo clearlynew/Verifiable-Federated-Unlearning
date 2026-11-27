@@ -1,4 +1,4 @@
-="""Configuration for the project CrowdGuard experiment.
+"""Configuration for the project CrowdGuard experiment.
 
 The defaults in this file correspond to the project architecture.  The smoke
 configuration is intentionally small so the same model/attack/detection code
