@@ -17,23 +17,37 @@ This matrix separates the configurations represented by the current saved handof
 | Dirichlet α = 0.5 | Yes | 0.10 | 10 | Moderate heterogeneity + main attack |
 | Dirichlet α = 0.5 | Yes | 0.45 | 10 | Moderate heterogeneity + stress condition |
 
-## Warm-start and hybrid runs (IID only)
+## Warm-start runs (IID only)
 
-These use `--init_checkpoint` (clean central warm start, seed-specific) and, for the hybrid rows, `--aggregation_mode hybrid_filter`. Status follows the results in the stage-evolution deck; confirm each row against its saved handoff before reporting it.
+Starting model: a clean central warm start, one checkpoint per seed, committed in `CrowdGuard/warm_ckpts/` (`warm_seed10.pt`, `warm_seed42.pt`; 40 epochs on the CIFAR-10 training set, about 88% test accuracy). Results are in `handoff_filegen_v3/RESULTS_V3.md`. Row numbers refer to `handoff_filegen_v3/crowdguard-warmstart-hybrid.ipynb`. Confirm each row against the `v2_run_metadata.json` of its saved version before reporting it.
 
-| Init | Aggregation | PMR | Seed | Status / purpose |
-|---|---|---:|---:|---|
-| Warm | `detection_only` | 0.00 | 10 | Clean warm baseline (completed) |
-| Warm | `detection_only` | 0.05 | 10 | Low-PMR attack (completed) |
-| Warm | `detection_only` | 0.10 | 10 | Main attack condition (completed) |
-| Warm | `detection_only` | 0.45 | 10 | High-PMR stress; recall 0.56, 4 attackers escape (completed) |
-| Warm | `hybrid_filter` (from round 0) | 0.05 | 10 | Prevention test, negative control for verification (completed) |
-| Warm | `hybrid_filter` (from round 0) | 0.45 | 10 | Prevention test at high PMR (completed) |
-| Warm | `detection_only` | 0.00 / 0.05 / 0.10 | 42 | Seed robustness (planned) |
-| Warm | `hybrid_filter` (from round 0) | 0.00 / 0.10 | 10 | Completes the full IID PMR sweep (0, 0.05, 0.10, 0.45) under hybrid filtering, the aggregation mode of the final architecture; PMR 0 measures the cost of filtering benign false positives (planned; notebook rows 12 and 13) |
-| Warm | `hybrid_filter` (from round 0) | 0.00 / 0.05 / 0.10 / 0.45 | 42 | Second seed for the full hybrid sweep (planned; notebook rows 14-17). Needs its own warm checkpoint; there is no seed-42 detection-only twin at PMR 0.45 |
-| Warm | `hybrid_filter`, `--filter_start_round 3` | 0.05 | 10 | Test set B: delayed enforcement, backdoor enters; input to Wu unlearning and verification (planned) |
-| Warm | `hybrid_filter`, `--filter_start_round 3` | 0.45 | 10 | Test set B at high PMR (planned) |
+### Hybrid filtering from round 0 (the final architecture), all completed
+
+`--aggregation_mode hybrid_filter`: clients flagged in a round are left out of that round's FedAvg.
+
+| Notebook row | PMR | Seed | Purpose |
+|---:|---:|---:|---|
+| 12 | 0.00 | 10 | Clean baseline under filtering (cost of filtering benign false positives) |
+| 8 | 0.05 | 10 | Low attacker share |
+| 13 | 0.10 | 10 | Mid attacker share |
+| 9 | 0.45 | 10 | High attacker share |
+| 14 | 0.00 | 42 | Clean baseline, second seed |
+| 15 | 0.05 | 42 | Second seed |
+| 16 | 0.10 | 42 | Second seed |
+| 17 | 0.45 | 42 | Second seed, high attacker share |
+
+### Delayed enforcement, seed 10 (test set B), all completed
+
+`--aggregation_mode hybrid_filter --filter_start_round 3`: detection runs every round, flagged models are aggregated in rounds 0-2 and filtered from round 3. These runs give the unlearning and verification stages a model into which the backdoor has entered.
+
+| Notebook row | PMR | Outcome |
+|---:|---:|---|
+| 10 | 0.05 | The backdoor enters in rounds 1-2 and fades once filtering starts; final ASR 7.3% |
+| 11 | 0.45 | The final model is still backdoored (ASR 88.9%); the main input for unlearning and verification |
+
+### Warm detection-only runs (explanatory only)
+
+Seed 10 at PMR 0, 0.05, 0.10 and 0.45 was run earlier with a previous warm checkpoint and detection-only aggregation. These runs are used only to explain why filtering is needed; they are not reported as results and were not rerun on the committed checkpoints. There are no seed-42 detection-only warm runs.
 
 Dirichlet runs are not combined with the warm start: a central pre-training is only a fair stand-in for long clean FedAvg on IID data.
 
