@@ -6,7 +6,7 @@ This document records the v3 runs: a clean central warm start, CrowdGuard detect
 
 **Not covered:** unlearning (Wu et al.), trigger recovery and verification (BAERASER), and the verification commit–reveal. These are separate stages.
 
-**Source of the numbers.** Every number below comes from the evaluation printout (`evaluate_handoff.py`) of the corresponding Kaggle version: per-round detection and the clean accuracy and ASR of the starting model and of every round's global model, on the 7,500 held-out test images. Each run's code commit and warm-checkpoint hash are recorded in its `v2_run_metadata.json` and in its handoff; fill them in from there before this document is used as a final record.
+**Source of the numbers.** Every number below comes from the evaluation printout (`evaluate_handoff.py`) of the corresponding Kaggle version: per-round detection and the clean accuracy and ASR of the starting model and of every round's global model, on the 7,500 held-out test images. The provenance of every run (code commit, checkpoint hash, finish time) is in Section 1, taken from each run's `v2_run_metadata.json`.
 
 ---
 
@@ -22,10 +22,27 @@ This document records the v3 runs: a clean central warm start, CrowdGuard detect
 | Starting model | Clean central warm start, one checkpoint per seed, `CrowdGuard/warm_ckpts/` (40 epochs on the CIFAR-10 training set) |
 | Evaluation | Clean accuracy and ASR on the 7,500 held-out test images; ASR excludes images already of the target class |
 
-| Seed | Warm checkpoint | SHA-256 (start) | Starting model on the held-out images: clean acc / ASR |
+| Seed | Warm checkpoint | SHA-256 | Starting model on the held-out images: clean acc / ASR |
 |---:|---|---|---|
-| 10 | `warm_seed10.pt` | `84c0444163deb9e1…` | 0.8823 / 1.39% |
-| 42 | `warm_seed42.pt` | `3c700f659df9988a…` | 0.8796 / 3.23% |
+| 10 | `warm_seed10.pt` | `84c0444163deb9e17b634da881de03076bdefb4fea9d33efe160e2c1bbdb6a97` | 0.8823 / 1.39% |
+| 42 | `warm_seed42.pt` | `3c700f659df9988ac349ebb9a0928c589feff8225202776f4c8223b07ac8714c` | 0.8796 / 3.23% |
+
+### Provenance
+
+All ten runs used one code version: commit `d3f37516567575eb39bb708d7a7eb56da8414e5f` on `crowdguard-branch` (cloned at the branch head, no pinned commit), Python 3.10.22, handoff schema 3, warm start (`init: warm_central_pretrain`). No Python file has changed since that commit; later commits only touch documents and notebooks. The checkpoint hashes recorded in the run metadata are identical to the SHA-256 of the files committed in `CrowdGuard/warm_ckpts/`, and every run of a seed used the same file. Unlike the v2 matrix, there is a single code version across the whole set.
+
+| Row | Run | Metadata written (UTC) |
+|---:|---|---|
+| 8 | `hybrid-filter-from0_pmr0.05_seed10_iid` | 2026-11-27 09:40 |
+| 9 | `hybrid-filter-from0_pmr0.45_seed10_iid` | 2026-11-27 09:37 |
+| 10 | `hybrid-filter-from3_pmr0.05_seed10_iid` | 2026-11-27 14:44 |
+| 11 | `hybrid-filter-from3_pmr0.45_seed10_iid` | 2026-11-27 14:38 |
+| 12 | `hybrid-filter-from0_pmr0.0_seed10_iid` | 2026-12-01 10:25 |
+| 13 | `hybrid-filter-from0_pmr0.1_seed10_iid` | 2026-11-27 09:31 |
+| 14 | `hybrid-filter-from0_pmr0.0_seed42_iid` | 2026-11-27 09:37 |
+| 15 | `hybrid-filter-from0_pmr0.05_seed42_iid` | 2026-11-27 19:52 |
+| 16 | `hybrid-filter-from0_pmr0.1_seed42_iid` | 2026-11-27 14:36 |
+| 17 | `hybrid-filter-from0_pmr0.45_seed42_iid` | 2026-11-27 14:34 |
 
 The starting model's ASR is the baseline rate at which a clean model sends triggered non-target images to the target label. The seed also sets the trigger position, pattern and target class, so the two seeds differ in the attack as well as in the data.
 
