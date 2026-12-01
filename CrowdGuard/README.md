@@ -2,9 +2,9 @@
 
 ## Overview
 
-This repository implements and evaluates the **CrowdGuard detection stage** of a larger Verifiable Federated Unlearning project. The current work focuses on CIFAR-10 federated learning, backdoor detection, recording client-update history, and producing a validated handoff for downstream unlearning.
+This directory implements and evaluates the **CrowdGuard detection stage** of a larger Verifiable Federated Unlearning pipeline. It is a detection stage *adapted* from CrowdGuard for that pipeline, not a reproduction of the paper: the aim is to produce a realistic backdoored (or clean) federated model, a record of who was flagged, and a validated handoff for the downstream Wu unlearning and BAERASER verification stages. The paper's reported numbers are used as a sanity check, not as a benchmark.
 
-The current experiment is a **10-round detection-only study**. It is not the proposed future deployment workflow in which CrowdGuard runs periodically during a much longer training job.
+The current work focuses on CIFAR-10 federated learning with **IID client data**, backdoor detection, recording client-update history, and producing a validated handoff. Experiments are 10-round studies; they are not the proposed future deployment workflow in which CrowdGuard runs periodically during a much longer training job. Non-IID (Dirichlet) partitions are supported for cold-start runs but are deferred for the main pipeline (see Limitations).
 
 ### Current pipeline
 
@@ -46,13 +46,32 @@ This implementation includes:
 - Commit–reveal handling for validator votes.
 - Detection history and a configurable rule for constructing the final malicious-client set.
 - Historical client-update capture and handoff generation.
+- Two aggregation modes (`detection_only`, `hybrid_filter`) and an optional clean central warm start.
 - Handoff integrity validation and post-hoc evaluation scripts/notebooks.
 
-### Important deviation: detection-only aggregation
+### Aggregation modes (`--aggregation_mode`)
 
-In the original CrowdGuard workflow, suspicious models are filtered before aggregation. In this project's **detection-only mode**, all participating client models remain in equal-weight FedAvg, including models flagged by CrowdGuard.
+In the original CrowdGuard workflow, suspicious models are filtered before aggregation. This project supports two modes:
 
-This is deliberate: the experiment preserves the potentially backdoored global model and the client history for the downstream unlearning stage. Therefore, do not describe the current aggregation step as removing malicious updates or as reproducing the original filtering behaviour.
+| Mode | Behaviour | Used for |
+|---|---|---|
+| `detection_only` (default) | All participating client models remain in equal-weight FedAvg, including models flagged by CrowdGuard. | Producing a backdoored global model plus the client history for the downstream unlearning stage. |
+| `hybrid_filter` | Clients flagged in a round are left out of that round's FedAvg, from `--filter_start_round` on (0-indexed; earlier rounds aggregate everyone). Detection runs and is recorded in every round either way. If every client is flagged, the round falls back to aggregating all and records `aggregation_fallback_all`. | Prevention (CrowdGuard on from round 0: no backdoor should enter), and delayed enforcement (e.g. `--filter_start_round 3`: the backdoor enters during the unfiltered rounds, for the unlearning and verification stages). |
+
+Do not describe `detection_only` runs as removing malicious updates. In `hybrid_filter` runs, filtered updates are still stored in the handoff (`updates`), but they are not part of the global model after that round: the record's `aggregated_clients` lists the clients that were. The Wu stage may only subtract a client's update from rounds in which that client was aggregated.
+
+### Warm start (`--init_checkpoint`)
+
+The paper attacks a model after 1,000 clean rounds; a 10-round run from random initialisation is a different regime. Because 1,000 federated rounds are not feasible here, the global model can start from a **clean central pre-training checkpoint** produced by `pretrain_central.py` (CIFAR-10 training set only, fixed epochs, no test-set selection). This stands in for a long clean FedAvg phase and is only a fair substitute for **IID** data, so `--init_checkpoint` is rejected with `--partition dirichlet`.
+
+State this deviation in any write-up: central training differs from federated training (augmentation, a cosine schedule, weight decay, pooled data), and the resulting model is better converged than the paper's, so detection may be easier than in the paper's setting. The handoff records the checkpoint's SHA-256 and metadata, and `validate_handoff.py --init-checkpoint <file>` checks that `theta_0` is exactly that checkpoint.
+
+```bash
+python pretrain_central.py --seed 10 --epochs 40 --out warm_ckpts/warm_seed10.pt
+python cifar10_crowdguard.py --pmr 0.45 --seed 10 --init_checkpoint warm_ckpts/warm_seed10.pt   # detection-only
+python cifar10_crowdguard.py --pmr 0.45 --seed 10 --init_checkpoint warm_ckpts/warm_seed10.pt \
+    --aggregation_mode hybrid_filter --filter_start_round 3                                    # delayed enforcement
+```
 
 ## Experimental configuration
 
@@ -77,6 +96,8 @@ The standard configuration in `experiment_config.py` uses the following defaults
 | Attack objective parameter (`alpha`) | 0.70 |
 | Default PMR | 0.05 |
 | Default seed | 10 |
+| Initialisation | Random (cold); `--init_checkpoint` for a clean central warm start (IID only) |
+| Aggregation mode | `detection_only`; `hybrid_filter` with `--filter_start_round` (default 0) |
 | Final-set rule | Frequency |
 | Default frequency threshold (`final_m_tau`) | 0.5 |
 | KD-reference split | 2,500 test images, stratified |
@@ -158,8 +179,9 @@ Core implementation and evaluation files include:
 - `experiment_config.py` — experiment defaults and validation.
 - `CrowdGuardClientValidation.py` and related detection modules — client-side validation logic.
 - `commit_reveal.py` — commit–reveal vote handling.
+- `pretrain_central.py` — clean central warm-start pre-training (IID stand-in for a long clean FedAvg phase).
 - `handoff_utils.py` — handoff construction and supporting utilities.
-- `validate_handoff.py` — handoff integrity checks.
+- `validate_handoff.py` — handoff integrity checks (schema 2 and 3; weight bookkeeping follows the clients actually aggregated in each round).
 - `evaluate_handoff.py` — evaluation of saved handoffs.
 - `ExperimentMatrix.md` — experiment configurations and their status.
 - The handoff-evaluation notebook — batch validation, evaluation, tables, and report figures for saved `.pt` files.
@@ -178,11 +200,14 @@ python cifar10_crowdguard.py --help
 
 Use the arguments shown by the checked-out version of the script to launch a run; do not assume that every configuration field is exposed as a command-line argument. Record the Git commit, run configuration, and generated handoff for reproducibility.
 
-To validate a saved handoff:
+To validate a saved handoff (add `--init-checkpoint` for a warm-start run):
 
 ```bash
 python validate_handoff.py path/to/handoff.pt
+python validate_handoff.py path/to/handoff.pt --init-checkpoint warm_ckpts/warm_seed10.pt
 ```
+
+Tests (no CIFAR-10 download needed): `test_handoff_utils.py`, `test_validate_handoff.py`, `test_aggregation_modes.py`, `test_two_phase_flow.py`, `test_warm_start.py`, and the smoke scripts `local_smoke_test.py` and `local_pipeline_smoke.py`.
 
 To evaluate a saved handoff, use the options supported by the checked-out version of `evaluate_handoff.py`. The evaluation notebook automates this across multiple handoffs and exports consolidated results.
 
@@ -193,7 +218,9 @@ A full experiment can be computationally expensive because every round involves 
 ## Limitations
 
 - The current main protocol uses 10 rounds; it does not evaluate a long-running FL deployment with periodic detection and remediation.
-- Detection-only aggregation intentionally retains flagged updates.
+- `detection_only` aggregation intentionally retains flagged updates; at high PMR this lets attackers poison the reference model and detection weakens in later rounds, which is why `hybrid_filter` exists.
+- The warm start is a central stand-in for long clean FedAvg and is valid for IID data only. Non-IID runs would need their own federated warm-up; they are deferred until the IID pipeline works end to end.
+- Detection has been evaluated on a well-converged warm start; less-converged settings were not tested.
 - Results are limited to the completed configurations listed in `ExperimentMatrix.md`.
 - Some strongly non-IID (`Dirichlet α = 0.1`) runs were not completed due to process termination; do not report results for those runs unless they are successfully rerun and validated.
 - Multiple seeds are available only for selected IID configurations. These are limited robustness checks, not broad estimates of variance.
