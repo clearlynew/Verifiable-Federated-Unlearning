@@ -42,6 +42,8 @@ Relation to the architecture (Sections 6-7):
     implicitly by the KD step.
   * Unlearning always runs on the estimated M (unlearn first, recover/verify afterwards).  If M is
     empty there is nothing to unlearn and theta_k is returned unchanged.
+  * --force_kd is for calibration only: with an empty M it still runs the KD step from theta_k, which
+    gives the KD-only baseline of a clean model (what distillation alone does to a model with no backdoor).
   * The teacher is always the pre-unlearning global model theta_k from the handoff, so repeating the
     stage with a wider M (the tau loop) starts again from theta_k, never from a previous theta_U.
 """
@@ -246,14 +248,24 @@ def distill(teacher_state, student_state, images, temperature=4.0, epochs=40, lr
 # the whole stage
 # ---------------------------------------------------------------------------
 
-def unlearn(handoff, M, kd_images, variant="lazy", skip_kd=False, **kd_params):
-    """Subtraction + KD.  Returns dict(theta_k, theta_sub, theta_u, info, history)."""
+def unlearn(handoff, M, kd_images, variant="lazy", skip_kd=False, force_kd=False, **kd_params):
+    """Subtraction + KD.  Returns dict(theta_k, theta_sub, theta_u, info, history).
+
+    force_kd is for calibration only: with an empty M it still runs the KD step, starting the student
+    from theta_k itself (nothing is subtracted).  That is the KD-only baseline of a clean model.
+    """
     theta_k = {k: v.detach().cpu().clone() for k, v in handoff["theta_k"].items()}
-    if not M:
+    if not M and not force_kd:
         return {"theta_k": theta_k, "theta_sub": theta_k, "theta_u": theta_k, "history": [],
                 "info": {"no_op": True, "reason": "M is empty, nothing to unlearn", "variant": variant}}
     t0 = time.perf_counter()
-    theta_sub, info = subtract_updates(handoff, M, variant)
+    if M:
+        theta_sub, info = subtract_updates(handoff, M, variant)
+    else:
+        theta_sub = {k: v.clone() for k, v in theta_k.items()}
+        info = {"variant": variant, "rounds": len(handoff["round_history"]), "rounds_touching_M": 0,
+                "m_updates_removed": 0, "rounds_skipped_no_benign_left": 0, "running_var_clamped": 0,
+                "forced_kd": True}
     info["no_op"] = False
     info["subtraction_seconds"] = time.perf_counter() - t0
     if skip_kd:
@@ -323,6 +335,8 @@ def main():
     p.add_argument("--drop", nargs="*", default=[], help="remove these clients from M (missed-attacker test)")
     p.add_argument("--variant", choices=VARIANTS, default="lazy")
     p.add_argument("--skip_kd", action="store_true", help="subtraction only (the paper's UL-Subtract)")
+    p.add_argument("--force_kd", action="store_true",
+                   help="calibration only: with an empty M still run KD from theta_k (the KD-only baseline of a clean model)")
     p.add_argument("--temperature", type=float, default=4.0)
     p.add_argument("--epochs", type=int, default=40)
     p.add_argument("--lr", type=float, default=0.01)
@@ -344,8 +358,10 @@ def main():
     kd_params = dict(temperature=args.temperature, epochs=args.epochs, lr=args.lr,
                      momentum=args.momentum, batch_size=args.batch_size, holdout=args.holdout,
                      seed=args.kd_seed, device=args.device)
-    kd_images = None if (not M or args.skip_kd) else load_kd_images(handoff, args.data_root)
-    result = unlearn(handoff, M, kd_images, variant=args.variant, skip_kd=args.skip_kd, **kd_params)
+    need_kd = (bool(M) or args.force_kd) and not args.skip_kd
+    kd_images = load_kd_images(handoff, args.data_root) if need_kd else None
+    result = unlearn(handoff, M, kd_images, variant=args.variant, skip_kd=args.skip_kd,
+                     force_kd=args.force_kd, **kd_params)
     print("subtraction:", {k: v for k, v in result["info"].items()})
 
     states = {"theta_k (before)": result["theta_k"]}
@@ -373,6 +389,7 @@ def main():
     meta = {"stage": "wu_unlearning", "source_handoff": os.path.basename(args.handoff),
             "source_handoff_sha256": _sha256(args.handoff), "variant": args.variant,
             "M": list(M), "no_op": bool(result["info"].get("no_op")), "skip_kd": bool(args.skip_kd),
+            "forced_kd": bool(result["info"].get("forced_kd")),
             "kd": {k: v for k, v in kd_params.items() if k != "device"},
             "seed": cfg.get("seed"), "pmr": cfg.get("pmr"),
             "aggregation_mode": cfg.get("aggregation_mode", "detection_only")}

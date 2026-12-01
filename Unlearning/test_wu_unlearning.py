@@ -358,6 +358,29 @@ class UnlearnTests(unittest.TestCase):
         self.assertTrue(all(torch.equal(res["theta_u"][k], res["theta_sub"][k]) for k in res["theta_u"]))
         self.assertFalse(res["info"]["no_op"])
 
+    def test_force_kd_with_empty_M_runs_kd_from_theta_k(self):
+        h = self.real_handoff()
+        res = wu.unlearn(h, [], torch.randn(96, 3, 32, 32), force_kd=True, epochs=2, batch_size=32, holdout=16)
+        self.assertFalse(res["info"]["no_op"])
+        self.assertTrue(res["info"]["forced_kd"])
+        self.assertEqual(res["info"]["m_updates_removed"], 0)
+        # nothing was subtracted: the student starts from theta_k itself
+        self.assertTrue(all(torch.equal(res["theta_sub"][k], h["theta_k"][k]) for k in h["theta_k"]))
+        self.assertEqual(len(res["history"]), 2)
+        LightweightResNet18().load_state_dict(res["theta_u"], strict=True)
+
+    def test_force_kd_changes_nothing_when_M_is_not_empty(self):
+        h = self.real_handoff()
+        res = wu.unlearn(h, ["malicious_00"], None, skip_kd=True, force_kd=True)
+        self.assertNotIn("forced_kd", res["info"])
+        direct, _ = wu.subtract_updates(h, ["malicious_00"])
+        self.assertTrue(all(torch.equal(res["theta_u"][k], direct[k]) for k in direct))
+
+    def test_force_kd_with_skip_kd_returns_theta_k(self):
+        h = self.real_handoff()
+        res = wu.unlearn(h, [], None, skip_kd=True, force_kd=True)
+        self.assertTrue(all(torch.equal(res["theta_u"][k], h["theta_k"][k]) for k in h["theta_k"]))
+
     def test_full_stage_runs_and_the_result_loads_strictly(self):
         h = self.real_handoff()
         res = wu.unlearn(h, ["malicious_00"], torch.randn(96, 3, 32, 32), epochs=2,

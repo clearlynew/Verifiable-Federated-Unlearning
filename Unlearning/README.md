@@ -1,4 +1,4 @@
-# Wu et al. unlearning stage (historical-update subtraction + KD repair)
+\# Wu et al. unlearning stage (historical-update subtraction + KD repair)
 
 This stage takes a CrowdGuard handoff and the estimated malicious-client set `M`, removes the
 influence of `M` from the global model, and repairs the result by knowledge distillation. It is
@@ -86,6 +86,7 @@ python wu_unlearning.py path/to/crowdguard_handoff.pt --data_root ./data --out t
 | `--drop X` | remove a client from `M` (what happens if an attacker is missed) |
 | `--variant lazy\|reaverage` | subtraction variant (default `lazy`) |
 | `--skip_kd` | subtraction only (the paper's UL-Subtract) |
+| `--force_kd` | calibration only: with an empty `M`, still run KD from `theta_k`. Run it on a clean handoff to get the KD-only baseline of a model with no backdoor (what distillation alone does to ASR and accuracy). |
 | `--temperature --epochs --lr --momentum --batch_size --holdout --kd_seed` | KD settings |
 
 It prints clean accuracy (and its change), macro-F1 and ASR (ground-truth trigger from the handoff,
