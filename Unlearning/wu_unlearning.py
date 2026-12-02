@@ -85,6 +85,20 @@ def aggregated_in_round(record, names):
     return list(names) if agg is None else sorted(agg)
 
 
+def handoff_with_teacher_round(handoff, round_index):
+    """A shallow copy of the handoff whose theta_k is the global model after round `round_index` (0-indexed).
+
+    For calibration only: on a CLEAN handoff the early-round global models are clean models of lower
+    accuracy, which gives the KD-only baseline as a function of the teacher's accuracy.  The input is not modified.
+    """
+    history = handoff["round_history"]
+    if not 0 <= round_index < len(history):
+        raise IndexError(f"round {round_index} is out of range (the handoff has {len(history)} rounds, 0-indexed)")
+    out = dict(handoff)
+    out["theta_k"] = history[round_index]["global_model_after"]
+    return out
+
+
 def resolve_m(handoff, m=None, tau=None, drop=()):
     """The set M to unlearn: explicit list, or frequency rule at tau, or the handoff's final M.
 
@@ -335,6 +349,9 @@ def main():
     p.add_argument("--drop", nargs="*", default=[], help="remove these clients from M (missed-attacker test)")
     p.add_argument("--variant", choices=VARIANTS, default="lazy")
     p.add_argument("--skip_kd", action="store_true", help="subtraction only (the paper's UL-Subtract)")
+    p.add_argument("--teacher_round", type=int, default=None,
+                   help="calibration only (needs --force_kd and an empty M): use the global model after this round "
+                        "(0-indexed) of a CLEAN handoff as theta_k, to get the KD-only baseline of a less accurate clean model")
     p.add_argument("--force_kd", action="store_true",
                    help="calibration only: with an empty M still run KD from theta_k (the KD-only baseline of a clean model)")
     p.add_argument("--temperature", type=float, default=4.0)
@@ -350,6 +367,11 @@ def main():
     t0 = time.time()
     handoff = load_handoff(args.handoff)
     M = resolve_m(handoff, m=args.m, tau=args.tau, drop=args.drop)
+    if args.teacher_round is not None:
+        if not args.force_kd or M:
+            p.error("--teacher_round is for the KD-only baseline of a clean handoff: it needs --force_kd and an empty M")
+        handoff = handoff_with_teacher_round(handoff, args.teacher_round)
+        print(f"teacher = the global model after round {args.teacher_round} (calibration, not theta_k)")
     truth = set(handoff.get("ground_truth_malicious_clients", []))
     tp, fp, fn = len(set(M) & truth), len(set(M) - truth), len(truth - set(M))
     print(f"M ({len(M)} clients): {M}")
@@ -389,7 +411,7 @@ def main():
     meta = {"stage": "wu_unlearning", "source_handoff": os.path.basename(args.handoff),
             "source_handoff_sha256": _sha256(args.handoff), "variant": args.variant,
             "M": list(M), "no_op": bool(result["info"].get("no_op")), "skip_kd": bool(args.skip_kd),
-            "forced_kd": bool(result["info"].get("forced_kd")),
+            "forced_kd": bool(result["info"].get("forced_kd")), "teacher_round": args.teacher_round,
             "kd": {k: v for k, v in kd_params.items() if k != "device"},
             "seed": cfg.get("seed"), "pmr": cfg.get("pmr"),
             "aggregation_mode": cfg.get("aggregation_mode", "detection_only")}

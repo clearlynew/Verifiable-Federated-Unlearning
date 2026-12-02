@@ -235,6 +235,44 @@ class DesignPropertyTests(unittest.TestCase):
         self.assertNotIn("kd_seconds", res["info"])
 
 
+class TeacherRoundTests(unittest.TestCase):
+    def test_teacher_round_swaps_theta_k_for_that_rounds_global_model(self):
+        h = build_handoff()
+        out = wu.handoff_with_teacher_round(h, 1)
+        self.assertTrue(all(torch.equal(out["theta_k"][k], h["round_history"][1]["global_model_after"][k])
+                            for k in h["theta_k"]))
+
+    def test_the_last_round_is_theta_k_itself(self):
+        h = build_handoff()
+        out = wu.handoff_with_teacher_round(h, ROUNDS - 1)
+        self.assertTrue(all(torch.equal(out["theta_k"][k], h["theta_k"][k]) for k in h["theta_k"]))
+
+    def test_the_input_handoff_is_not_modified(self):
+        h = build_handoff()
+        before = {k: v.clone() for k, v in h["theta_k"].items()}
+        wu.handoff_with_teacher_round(h, 0)
+        self.assertTrue(all(torch.equal(h["theta_k"][k], before[k]) for k in before))
+
+    def test_out_of_range_round_is_rejected(self):
+        h = build_handoff()
+        for bad in (-1, ROUNDS, 99):
+            with self.assertRaises(IndexError):
+                wu.handoff_with_teacher_round(h, bad)
+
+    def test_force_kd_runs_from_an_earlier_round_model(self):
+        # a clean handoff (empty M): the teacher is the round-0 model, the student starts from it too
+        torch.manual_seed(0)
+        model = LightweightResNet18()
+        states = [{k: (v + 0.01 * i * torch.randn_like(v) if torch.is_floating_point(v) else v.clone())
+                   for k, v in model.state_dict().items()} for i in range(3)]
+        h = {"theta_0": states[0], "theta_k": states[2], "final_M": [],
+             "round_history": [{"global_model_after": st, "updates": {}} for st in states]}
+        out = wu.handoff_with_teacher_round(h, 0)
+        res = wu.unlearn(out, [], torch.randn(96, 3, 32, 32), force_kd=True, epochs=1, batch_size=32, holdout=16)
+        self.assertTrue(all(torch.equal(res["theta_k"][k], states[0][k]) for k in states[0]))
+        self.assertTrue(res["info"]["forced_kd"])
+
+
 class ResolveMTests(unittest.TestCase):
     def test_default_is_the_handoffs_final_M(self):
         h = build_handoff(final_m=("malicious_00",))
