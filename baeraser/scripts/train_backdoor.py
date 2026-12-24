@@ -28,7 +28,7 @@ from model import LightweightResNet18, count_parameters
 
 
 MEAN = torch.tensor((0.4914, 0.4822, 0.4465)).view(3, 1, 1)
-STD = torch.tensor((0.2470, 0.2435, 0.2616)).view(3, 1, 1)
+STD = torch.tensor((0.2023, 0.1994, 0.2010)).view(3, 1, 1)
 
 
 def seed_all(seed):

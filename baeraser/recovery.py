@@ -56,8 +56,7 @@ def get_device() -> torch.device:
 
 
 CIFAR10_MEAN = (0.4914, 0.4822, 0.4465)
-CIFAR10_STD = (0.2470, 0.2435, 0.2616)
-
+CIFAR10_STD = (0.2023, 0.1994, 0.2010)
 
 @dataclass
 class RecoveryConfig:
@@ -744,8 +743,8 @@ def verify_client(
     ``clean_model`` (the recovery baseline is computed on this client's own
     data) or a precomputed ``clean_summary`` for the same data/config.
 
-    ``vote_bit``: 1 = residual-backdoor evidence, 0 = no recoverable trigger
-    or baseline-compatible, None = inconclusive (abstain). The exact vote
+    ``vote_bit``: 1 = residual-backdoor evidence, 0 = no recoverable trigger,
+    None = inconclusive, including baseline-compatible (abstain). The exact vote
     encoding / tally rule belongs to the commit-reveal design and should be
     agreed with whoever owns it; this is only a default mapping.
     """

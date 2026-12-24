@@ -215,7 +215,7 @@ class RecoveryValidationIntegrationTest(unittest.TestCase):
             self.ground_truth["pattern_raw_0_1"], dtype=torch.float32
         )
         mean = torch.tensor((0.4914, 0.4822, 0.4465), dtype=torch.float32).view(3, 1, 1)
-        std = torch.tensor((0.2470, 0.2435, 0.2616), dtype=torch.float32).view(3, 1, 1)
+        std = torch.tensor((0.2023, 0.1994, 0.2010), dtype=torch.float32).view(3, 1, 1)
         ground_truth_normalized = (raw - mean) / std
 
         from baeraser.recovery import (
