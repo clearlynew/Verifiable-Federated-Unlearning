@@ -45,9 +45,9 @@ Starting model: a clean central warm start, one checkpoint per seed, committed i
 | 10 | 0.05 | The backdoor enters in rounds 1-2 and fades once filtering starts; final ASR 7.3% |
 | 11 | 0.45 | The final model is still backdoored (ASR 88.9%); the main input for unlearning and verification |
 
-### Warm detection-only runs (explanatory only)
+### Warm detection-only runs, all completed
 
-Seed 10 at PMR 0, 0.05, 0.10 and 0.45 was run earlier with a previous warm checkpoint and detection-only aggregation. These runs are used only to explain why filtering is needed; they are not reported as results and were not rerun on the committed checkpoints. There are no seed-42 detection-only warm runs.
+Rows 1 to 7 of `handoff_filegen_v3/crowdguard-warmstart-detection-only.ipynb`, on the committed checkpoints: seed 10 at PMR 0, 0.05, 0.10 and 0.45 (rows 1 to 4) and seed 42 at PMR 0, 0.05 and 0.10 (rows 5 to 7). There is no seed-42 run at PMR 0.45. They are the development inputs of the unlearning and verification stages; results are in `handoff_filegen_v3/RESULTS_V3_DETECTION_ONLY.md`.
 
 Dirichlet runs are not combined with the warm start: a central pre-training is only a fair stand-in for long clean FedAvg on IID data.
 

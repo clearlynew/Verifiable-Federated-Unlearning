@@ -2,7 +2,7 @@
 
 This document records the v3 runs: a clean central warm start, CrowdGuard detection in every round, and **hybrid filtering** (clients flagged in a round are left out of that round's FedAvg). It covers the hybrid sweep over PMR 0, 0.05, 0.10 and 0.45 with two seeds, and two delayed-enforcement runs that give the downstream stages a backdoored model.
 
-`RESULTS_V1.md` and `RESULTS_V2.md` are the earlier detection-only runs from a random initialisation and are unchanged. The earlier warm detection-only runs are not reported here; they only motivate filtering.
+`RESULTS_V1.md` and `RESULTS_V2.md` are the earlier detection-only runs from a random initialisation and are unchanged. The warm detection-only runs are reported in `RESULTS_V3_DETECTION_ONLY.md`.
 
 **Not covered:** unlearning (Wu et al.), trigger recovery and verification (BAERASER), and the verification commit–reveal. These are separate stages.
 
@@ -124,6 +124,7 @@ The attacker is flagged in all 9 active rounds, and the final set is exact at ta
 
 ## 5. Limitations
 
+- Malicious clients vote honestly: they poison their training but run the normal CrowdGuard check as validators. The exact sets above do not cover attackers who also lie in their votes; this has not been tested.
 - Two seeds, one run per configuration; the delayed runs are seed 10 only. The seed also changes the trigger and target class.
 - PMR changes both the number of attackers and the scaling applied to each malicious update (about N / m). Differences across PMR are observations with confounds, not isolated effects.
 - The warm start is a clean central pre-training standing in for a long clean federated phase; it is valid for IID data only, and the resulting model is better converged than the CrowdGuard paper's, so detection may be easier than in the paper's setting.
@@ -131,4 +132,4 @@ The attacker is flagged in all 9 active rounds, and the final set is exact at ta
 - The explanation for the accuracy cost at PMR 0.45 (nine of 20 clients filtered each round) is untested.
 - ASR is measured with the ground-truth trigger (offline evaluation) and says nothing about what a verifier would recover without it.
 - Row 17 has no seed-42 detection-only counterpart, so there is no like-for-like unfiltered comparison for it.
-- No unlearning or verification results are reported here.
+- No unlearning or verification results are reported here; see `Unlearning/RESULTS.md` and `Verification/RESULTS.md`.
