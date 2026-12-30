@@ -5,9 +5,9 @@ influence of `M` from the global model, and repairs the result by knowledge dist
 the Wu et al. step of the pipeline; trigger recovery and verification (BAERASER) and the
 verification commit-reveal are separate stages.
 
-**Status: first version.** It runs end to end and is unit-tested on synthetic handoffs and on small
-real-format handoffs. It has not been run on the real Kaggle handoffs, and its KD hyperparameters
-are starting values, not tuned.
+**Status.** Run on the cold and warm development handoffs; see [RESULTS.md](RESULTS.md). Six other KD settings were
+compared with the defaults and none met the rule set beforehand, so the defaults are kept for the final test
+(`../Verification/FROZEN_SETTINGS.md`). The reserved handoffs (rows 10 and 11) have not been used.
 
 ## Method
 
@@ -106,10 +106,10 @@ Needs torch and the sibling `CrowdGuard/` folder; no CIFAR-10 download.
 
 ## Known limitations and open points
 
-- Normalization follows CrowdGuard (std 0.2023, 0.1994, 0.2010). The BAERASER branch uses a different
-  std (0.2470, 0.2435, 0.2616), so a model from this stage must not be fed through BAERASER's
-  loaders until that is aligned.
+- With 5% attackers and no filtering during training, part of the backdoor can survive the repair (see RESULTS.md).
+- Normalization follows CrowdGuard (std 0.2023, 0.1994, 0.2010). The BAERASER commit used by the verification stage
+  (`2d82a1d`) uses the same values; the pipeline refuses to run if they differ.
 - `M` is given by client name. The handoff's names reveal ground truth (`benign_*`, `malicious_*`);
-  anonymize them before any blind stage.
+  the verification stage replaces them by neutral aliases.
 - Client updates of all rounds are read from the handoff, so it needs the full handoff (about 244 MiB).
 - The subtraction only removes updates that were aggregated; an attacker missing from `M` keeps its backdoor.

@@ -10,6 +10,9 @@ commit-reveal vote, and if the vote finds a residual backdoor, lower tau, widen 
 | `verifiers.py` | who verifies, on which images, and the two checks (trigger recovery, known trigger) |
 | `run_pipeline.py` | command line for the whole stage |
 | `pipeline_trial_kaggle.ipynb` | Kaggle trial of the whole stage on development handoffs, with controls |
+| `threshold_test_kaggle.ipynb` | Kaggle test that chose the threshold, the gap and the number of verifiers |
+| `RESULTS.md`, `results/` | development results and their raw numbers |
+| `FROZEN_SETTINGS.md` | settings for the final test and why they were chosen |
 | `test_verification.py` | tests; no CIFAR-10 download needed |
 
 It uses `CrowdGuard/` and `Unlearning/` unchanged, so the three folders must stay side by side. BAERASER's code is
@@ -35,8 +38,17 @@ backdoor is still found after the last step) or `inconclusive`.
 A result counts as a protocol result only if `valid_protocol_result` is true, meaning the full trigger search was used. The
 `known_trigger` check uses the ground-truth trigger, so it is for development and offline comparison only.
 
+## Checking a vote afterwards
+
+`run_pipeline.audit_report(report, theta_u)` rechecks a saved `pipeline_report.json`: hashes, reveals, tally, the released
+model, and whether exactly the right clients voted. The list of voters is recomputed from the model hash, `M` and the
+protocol, so a server that leaves out a client before the vote is noticed. `M` itself is taken from the report.
+
 ## Limitations
 
+- **Partial backdoors are missed.** Detection is not dependable below about 65% true ASR, and both unlearned models that
+  still had a backdoor (17.7% and 25.8%) were accepted. See [RESULTS.md](RESULTS.md).
+- A known-clean reference model is needed. Here it is the clean run of the same seed; a real deployment may not have one.
 - Single-process simulation: no network, no signatures, and dishonest verifiers are only outvoted, not prevented.
 - An attacker missing from `M` is still an eligible verifier (`--dishonest_missed` simulates one that always votes clean).
 - The ASR each verifier reports is recorded but not part of its commitment; only the vote is binding.

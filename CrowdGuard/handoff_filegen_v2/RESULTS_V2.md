@@ -177,6 +177,7 @@ This uses existing detections only. It shows how early the right set appears, no
 - Models were trained from random initialisation for 10 rounds and had not converged (clean accuracy about 39–67%). The original CrowdGuard evaluation attacks a converged model, so these numbers are not directly comparable to the paper's.
 - Two seeds exist only for the IID PMR 0.00, 0.05 and 0.10 configurations. They are a limited reproducibility check, not a variance estimate. The seed also changes the trigger and target class.
 - The code version differs across runs, but only by the added Dirichlet partition support (Section 2); all working trees were dirty, so this was checked against the commits and not against each run's exact files.
+- Malicious clients vote honestly: they poison their training but run the normal CrowdGuard check as validators. Attackers who also lie in their votes have not been tested.
 - The tau sweep and the replay are descriptive and were computed on the same runs they describe.
 - Dirichlet results are from one seed per configuration, and the Dirichlet partition uses all 50,000 images with unequal client sizes (the 2,500-per-client figure applies to IID only).
 - The detection-only aggregation is a project adaptation for the downstream unlearning workflow and not a reproduction of CrowdGuard's filtering.

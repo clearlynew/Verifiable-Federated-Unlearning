@@ -1,6 +1,6 @@
 # Settings for the final test
 
-Recorded 2026-12-29, before any unlearning or verification run on the reserved handoffs (rows 10 and 11). Nothing marked
+Recorded 2026-12-29 and updated 2026-12-30, before any unlearning or verification run on the reserved handoffs (rows 10 and 11). Nothing marked
 **frozen** may change after those runs start. Items marked **proposed** still need a decision before then.
 
 ## Frozen: unlearning and KD repair
@@ -63,7 +63,8 @@ take the lowest threshold at least 5 points above every harmless score (highest 
 | 45% seed 10, round 2 | 87.0% | 79.5% | 42.9% | caught |
 
 This catches 5 of 8, against 1 of 8 at 80%, with no false alarm on the harmless models. Any threshold from 55% to 65% gives
-the same result. Limits: detection is not dependable below about 65% true ASR, and the 53.6% model would be missed at every
+the same result. Of the two unlearned models that still had a backdoor (the first two rows), none was caught; all five
+catches are models from the middle of training. Limits: detection is not dependable below about 65% true ASR, and the 53.6% model would be missed at every
 safe threshold.
 
 **Why 3 verifiers.** On two seed 42 models, three clients' scores differed by at most 1.2 points and their votes agreed.

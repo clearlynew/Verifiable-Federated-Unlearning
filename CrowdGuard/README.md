@@ -30,7 +30,7 @@ Final malicious-client set M
 Validated handoff for downstream unlearning
 ```
 
-The downstream stages are developed separately. This repository prepares the model, detection results, and historical information required by that workflow; it does not by itself establish that unlearning successfully removes a backdoor.
+The downstream stages are in `../Unlearning/` and `../Verification/`. This folder prepares the model, detection results, and historical information required by that workflow; it does not by itself establish that unlearning successfully removes a backdoor.
 
 ## Scope and implementation boundaries
 
@@ -190,7 +190,7 @@ Use the filenames present in the checked-out branch; notebook filenames may diff
 
 ## Running and evaluating
 
-Run commands from the repository root and use the Python environment configured for the project. Before a full experiment, use the project's smoke configuration or tests to check the pipeline on a small workload.
+Run commands from this folder (`CrowdGuard/`) and use the Python environment configured for the project. Before a full experiment, use the project's smoke configuration or tests to check the pipeline on a small workload.
 
 A typical training invocation is:
 
@@ -217,6 +217,7 @@ A full experiment can be computationally expensive because every round involves 
 
 ## Limitations
 
+- **Attackers vote honestly.** Malicious clients poison their training, but as validators they run the normal CrowdGuard check. The detection results, including the exact sets at 45% attackers, therefore do not cover attackers who also lie in their votes. This has not been tested.
 - The current main protocol uses 10 rounds; it does not evaluate a long-running FL deployment with periodic detection and remediation.
 - `detection_only` aggregation intentionally retains flagged updates; at high PMR this lets attackers poison the reference model and detection weakens in later rounds, which is why `hybrid_filter` exists.
 - The warm start is a central stand-in for long clean FedAvg and is valid for IID data only. Non-IID runs would need their own federated warm-up; they are deferred until the IID pipeline works end to end.
