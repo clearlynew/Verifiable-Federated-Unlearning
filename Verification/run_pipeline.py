@@ -42,6 +42,27 @@ def load_clean_state(path):
     return obj
 
 
+def expected_verifiers(aliases, M, num_verifiers, model_sha256):
+    """The aliases that have to vote on this model: drawn by its hash from the clients outside M."""
+    return choose_verifiers([a for n, a in aliases.items() if n not in M], num_verifiers, model_sha256)
+
+
+def audit_report(report, theta_u=None):
+    """Recheck every vote of a saved pipeline_report.json, including who had to vote.  Returns a list of problems.
+
+    The list of voters is recomputed from the model hash, M and the protocol, so a dropped or added voter shows up.
+    Pass the released theta_U to check that the last vote was about that model.  M itself is taken from the report.
+    """
+    aliases, protocol, problems = report["ground_truth_offline"]["aliases"], report["protocol"], []
+    for step in report["steps"]:
+        sha = step["theta_u_sha256"]
+        voters = expected_verifiers(aliases, step["M"], protocol["num_verifiers"], sha)
+        problems += [f"step {step['step']}: {p}" for p in audit(step["vote"], sha, protocol, voters)]
+    if theta_u is not None and state_digest(theta_u) != report["steps"][-1]["theta_u_sha256"]:
+        problems.append("the released model is not the one that was voted on")
+    return problems
+
+
 def run(handoff, clean_state, check, client_data, kd_images, *, taus=DEFAULT_TAUS, kd_retries=(), num_verifiers=None,
         min_conclusive=0.5, dishonest_missed=False, cache=None, device="cpu", kd_params=None, evaluate=None, log=print):
     """The pipeline on loaded inputs.  `evaluate(states)` adds offline metrics per step.  Returns (report, theta_U)."""
@@ -86,7 +107,7 @@ def run(handoff, clean_state, check, client_data, kd_images, *, taus=DEFAULT_TAU
                 + (f" (ASR {evidence[alias]['max_asr']:.3f}, clean model {evidence[alias]['clean_model_max_asr']:.3f})"
                    if "max_asr" in evidence[alias] else " (simulated)"))
         record = hold_vote(votes, step, make_context(sha, protocol), min_conclusive)
-        problems = audit(record, sha, protocol)
+        problems = audit(record, sha, protocol, expected_verifiers(aliases, M, num_verifiers, sha))
         if problems:
             raise RuntimeError(f"vote record failed its audit: {problems}")
         extra[-1].update(evidence=evidence, verification_seconds=round(time.time() - t0, 2), theta_u_sha256=sha)

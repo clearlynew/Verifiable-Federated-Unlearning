@@ -121,10 +121,19 @@ def hold_vote(votes, step, context, min_conclusive=0.5, tamper=None):
             "status": status, "choices": choices, "tally": tally(choices, len(verifiers), min_conclusive)}
 
 
-def audit(record, model_sha256=None, protocol=None):
-    """Recompute a vote record from its published parts.  Returns a list of problems (empty = consistent)."""
+def audit(record, model_sha256=None, protocol=None, expected_verifiers=None):
+    """Recompute a vote record from its published parts.  Returns a list of problems (empty = consistent).
+
+    A record alone cannot show that somebody was left out before the vote.  Pass `expected_verifiers`, worked out
+    independently of the record (see run_pipeline.audit_report), to check that exactly those clients were admitted.
+    """
     problems = []
     step, context, verifiers = record["step"], record["context"], record["verifiers"]
+    if len(set(verifiers)) != len(verifiers):
+        problems.append("a verifier is listed twice")
+    if expected_verifiers is not None and set(verifiers) != set(expected_verifiers):
+        missing, extra = sorted(set(expected_verifiers) - set(verifiers)), sorted(set(verifiers) - set(expected_verifiers))
+        problems.append(f"the voters are not the ones who had to vote (missing: {missing}, not eligible: {extra})")
     if model_sha256 is not None and context != make_context(model_sha256, protocol):
         problems.append("the votes are bound to a different model or protocol")
     if cr.commitment_digest(record["commitments"], step, context) != record["commitment_digest"]:

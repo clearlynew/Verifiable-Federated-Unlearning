@@ -113,6 +113,17 @@ class VoteTests(unittest.TestCase):
             self.assertTrue(vv.audit(bad))
         self.assertTrue(vv.audit(rec, "another model", PROTOCOL))
 
+    def test_audit_checks_who_had_to_vote(self):
+        everyone = ["a", "b", "c", "d", "e"]
+        kept = self.hold({"a": "clean", "b": "clean"})                       # c, d and e would have said residual
+        self.assertEqual(vv.audit(kept, "abc", PROTOCOL), [])                # the record alone looks fine
+        self.assertIn("'c', 'd', 'e'", vv.audit(kept, "abc", PROTOCOL, everyone)[0])
+        full = self.hold(dict.fromkeys(everyone, "clean"))
+        self.assertEqual(vv.audit(full, "abc", PROTOCOL, everyone), [])
+        self.assertTrue(vv.audit(full, "abc", PROTOCOL, everyone[:4]))       # an extra voter
+        full["verifiers"] = full["verifiers"] + ["a"]
+        self.assertTrue(vv.audit(full, "abc", PROTOCOL, everyone))           # a voter counted twice
+
     def test_tally_rule(self):
         def outcome(clean, residual, unsure, eligible=None):
             votes = ["clean"] * clean + ["residual"] * residual + ["inconclusive"] * unsure
@@ -275,6 +286,18 @@ class PipelineTests(unittest.TestCase):
         votes_only = json.dumps([s["vote"] for s in json.loads(json.dumps(report))["steps"]])   # and it is JSON
         self.assertNotIn("malicious", votes_only)
         self.assertNotIn("benign", votes_only)
+
+    def test_saved_report_audit_finds_a_dropped_voter(self):
+        h = build_handoff()
+        for count in (None, 3):
+            report, theta_u = self.run_it(h, ScriptedCheck(set()), num_verifiers=count)
+            report = json.loads(json.dumps(report))                          # as read back from pipeline_report.json
+            self.assertEqual(rp.audit_report(report, theta_u), [])
+            self.assertTrue(rp.audit_report(report, h["theta_0"]))           # another model was released
+            step = report["steps"][0]
+            votes = dict.fromkeys(step["vote"]["verifiers"][1:], "clean")    # a self-consistent vote without one client
+            step["vote"] = vv.hold_vote(votes, 0, step["vote"]["context"])
+            self.assertIn("missing", rp.audit_report(report)[0])
 
     def test_dishonest_missed_attacker_votes_clean(self):
         h = build_handoff()
