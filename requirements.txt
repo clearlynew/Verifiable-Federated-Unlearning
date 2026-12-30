@@ -1,0 +1,9 @@
+# Unlearning, verification, evaluation and the tests that do not need OpenFL (Python 3.10).
+# Versions are the ones the tests were last run with.
+torch==2.14.1
+torchvision==0.29.2
+numpy==2.2.6
+scipy==1.15.3
+scikit-learn==1.6.1
+pandas==2.3.3
+matplotlib==3.10.9

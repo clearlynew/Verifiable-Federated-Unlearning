@@ -1,0 +1,10 @@
+# Federated training with CrowdGuard (Python 3.10; Linux, WSL or Kaggle, not Windows).
+-r requirements.txt
+openfl==1.9
+metaflow==2.7.15
+setuptools<81
+ray
+dill
+tabulate
+nbformat
+nbdev
